@@ -1,4 +1,3 @@
-```html
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -792,4 +791,1216 @@
       </div>
 
       <section class="card" id="fuelFormCard">
-        <h2 
+        <h2 id="fuelFormTitle">Log a Fill-Up</h2>
+        <form id="fuelForm" novalidate>
+          <div class="row">
+            <div>
+              <label for="fuelDate">Date</label>
+              <input type="date" id="fuelDate" required />
+            </div>
+            <div>
+              <label for="fuelMileage">Mileage (mi)</label>
+              <input type="number" id="fuelMileage" placeholder="e.g. 42650" min="0" inputmode="numeric" required />
+            </div>
+          </div>
+
+          <div class="row">
+            <div>
+              <label for="fuelLitres">Litres filled (L)</label>
+              <input type="number" id="fuelLitres" placeholder="e.g. 42.5" min="0" step="0.01" inputmode="decimal" required />
+            </div>
+            <div>
+              <label for="fuelCost">Total spend (£)</label>
+              <input type="number" id="fuelCost" placeholder="e.g. 61.20" min="0" step="0.01" inputmode="decimal" required />
+            </div>
+          </div>
+
+          <label class="checkbox-row" for="fuelFullTank">
+            <input type="checkbox" id="fuelFullTank" checked />
+            <span>
+              <span class="checkbox-row-text">Full tank</span>
+              <span class="checkbox-row-hint">Uncheck for a partial top-up — litres &amp; cost roll into your next full tank.</span>
+            </span>
+          </label>
+
+          <label for="fuelNotes">Station / notes (optional)</label>
+          <input type="text" id="fuelNotes" placeholder="e.g. Shell E10" />
+
+          <p class="error-text" id="fuelErrorText">Please enter a date, mileage, litres filled, and total spend.</p>
+          <button type="submit" class="primary" id="fuelSubmitBtn">+ Add Fill-Up</button>
+          <button type="button" class="cancel-btn" id="cancelFuelEditBtn">Cancel Edit</button>
+        </form>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h2>Fuel Graph</h2>
+          <div class="chart-controls" role="group" aria-label="Chart metric">
+            <button type="button" class="chart-pill active" data-metric="mpg">MPG</button>
+            <button type="button" class="chart-pill" data-metric="cpm">p/mi</button>
+            <button type="button" class="chart-pill" data-metric="miles">Miles</button>
+            <button type="button" class="chart-pill" data-metric="ppl">£/L</button>
+            <button type="button" class="chart-pill" data-metric="cost">£ Spend</button>
+          </div>
+        </div>
+        <div class="sub-toggle" id="spendModeToggle" role="group" aria-label="Spend graph mode">
+          <button type="button" class="sub-toggle-btn active" data-spend-mode="each">Per fill</button>
+          <button type="button" class="sub-toggle-btn" data-spend-mode="cumulative">Cumulative</button>
+        </div>
+        <div class="chart-container" id="fuelChart"></div>
+        <p class="chart-caption" id="fuelChartCaption"></p>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h2>Fill-Up History</h2>
+          <button type="button" class="secondary-btn" id="exportFuelBtn">Export CSV</button>
+        </div>
+        <div id="fuelList" class="log-list"></div>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>Backup &amp; Restore</h2>
+      <p class="backup-note">Save all vehicles, maintenance logs, and fuel history to a single file so you can move to a new phone anytime.</p>
+      <div class="backup-actions">
+        <button type="button" class="secondary-btn" id="backupJsonBtn">Download Backup</button>
+        <button type="button" class="secondary-btn" id="restoreJsonBtn">Restore Backup</button>
+      </div>
+      <input type="file" id="restoreFileInput" accept=".json,application/json" style="display:none;" />
+    </section>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    // 1. Storage & State: store multiple cars and their logs in localStorage
+    const LEGACY_STORAGE_KEY = "car_maintenance_logs_v1";
+    const STORAGE_KEY = "car_maintenance_cars_v1";
+    const defaultLogs = [
+      {
+        id: 1,
+        type: "MOT / Inspection",
+        date: "2026-10-15",
+        mileage: "41200",
+        cost: "54.85",
+        nextDue: "2027-10-15",
+        notes: "Passed — no advisories"
+      },
+      {
+        id: 2,
+        type: "Oil Change",
+        date: "2026-08-03",
+        mileage: "39850",
+        cost: "92.00",
+        nextDue: "2027-02-03",
+        notes: "Full synthetic oil & new filter"
+      }
+    ];
+
+    const defaultFuelLogs = [
+      { id: 1, date: "2026-10-18", mileage: "41250", litres: "40.20", cost: "56.68", fullTank: true, notes: "BP E10" },
+      { id: 2, date: "2026-11-04", mileage: "41610", litres: "38.90", cost: "55.24", fullTank: true, notes: "Tesco E10" },
+      { id: 3, date: "2026-11-22", mileage: "41995", litres: "41.10", cost: "59.18", fullTank: true, notes: "Shell E10" },
+      { id: 4, date: "2026-12-10", mileage: "42360", litres: "39.40", cost: "56.34", fullTank: true, notes: "Tesco E10" }
+    ];
+
+    function loadState() {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved !== null) {
+          const parsed = JSON.parse(saved);
+          if (parsed && Array.isArray(parsed.cars) && parsed.cars.length > 0) {
+            parsed.cars.forEach((c) => {
+              if (!Array.isArray(c.logs)) c.logs = [];
+              if (!Array.isArray(c.fuelLogs)) c.fuelLogs = [];
+            });
+            return parsed;
+          }
+        }
+        // Migrate logs from earlier steps if present
+        const legacy = localStorage.getItem(LEGACY_STORAGE_KEY);
+        if (legacy !== null) {
+          const legacyLogs = JSON.parse(legacy);
+          if (Array.isArray(legacyLogs)) {
+            return {
+              activeCarId: 1,
+              cars: [{ id: 1, name: "My Car", plate: "", logs: legacyLogs, fuelLogs: defaultFuelLogs.slice() }]
+            };
+          }
+        }
+      } catch (err) {
+        console.warn("Could not load saved cars:", err);
+      }
+      return {
+        activeCarId: 1,
+        cars: [{ id: 1, name: "My Car", plate: "", logs: defaultLogs.slice(), fuelLogs: defaultFuelLogs.slice() }]
+      };
+    }
+
+    let appState = loadState();
+
+    function getActiveCar() {
+      return appState.cars.find((c) => c.id === appState.activeCarId) || appState.cars[0];
+    }
+
+    let logs = getActiveCar().logs;
+    let fuelLogs = getActiveCar().fuelLogs;
+    let nextId = appState.cars
+      .flatMap((c) => c.logs)
+      .reduce((max, log) => Math.max(max, Number(log.id) || 0), 0) + 1;
+    let nextFuelId = appState.cars
+      .flatMap((c) => c.fuelLogs)
+      .reduce((max, f) => Math.max(max, Number(f.id) || 0), 0) + 1;
+    let nextCarId = appState.cars.reduce((max, c) => Math.max(max, Number(c.id) || 0), 0) + 1;
+    let editingId = null;
+    let editingFuelId = null;
+    let activeTab = "fuel";
+    let activeChartMetric = "mpg";
+    let spendChartMode = "each"; // "each" or "cumulative"
+
+    function saveLogs() {
+      const car = getActiveCar();
+      car.logs = logs;
+      car.fuelLogs = fuelLogs;
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+        const statusEl = document.getElementById("saveStatus");
+        if (statusEl) {
+          statusEl.textContent = "Saved on device";
+        }
+      } catch (err) {
+        console.warn("Could not save cars:", err);
+      }
+    }
+
+    // 2. Grab references to the HTML elements we need to read or update
+    const headerTitle = document.getElementById("headerTitle");
+    const headerSubtitle = document.getElementById("headerSubtitle");
+    const carSelect = document.getElementById("carSelect");
+    const renameCarBtn = document.getElementById("renameCarBtn");
+    const toggleAddCarBtn = document.getElementById("toggleAddCarBtn");
+    const removeCarBtn = document.getElementById("removeCarBtn");
+    const addCarPanel = document.getElementById("addCarPanel");
+    const carPanelTitle = document.getElementById("carPanelTitle");
+    const saveCarBtn = document.getElementById("saveCarBtn");
+    let carPanelMode = "add"; // "add" or "rename"
+    const addCarForm = document.getElementById("addCarForm");
+    const carNameInput = document.getElementById("carName");
+    const carPlateInput = document.getElementById("carPlate");
+    const cancelAddCarBtn = document.getElementById("cancelAddCarBtn");
+    const formCard = document.getElementById("formCard");
+    const formTitle = document.getElementById("formTitle");
+    const form = document.getElementById("logForm");
+    const submitBtn = document.getElementById("submitBtn");
+    const cancelEditBtn = document.getElementById("cancelEditBtn");
+    const serviceTypeInput = document.getElementById("serviceType");
+    const serviceDateInput = document.getElementById("serviceDate");
+    const mileageInput = document.getElementById("mileage");
+    const costInput = document.getElementById("cost");
+    const nextDueInput = document.getElementById("nextDue");
+    const notesInput = document.getElementById("notes");
+    const errorText = document.getElementById("errorText");
+    const logList = document.getElementById("logList");
+    const countBadge = document.getElementById("countBadge");
+    const totalSpentEl = document.getElementById("totalSpent");
+    const nextDueTextEl = document.getElementById("nextDueText");
+    const filterTypeInput = document.getElementById("filterType");
+    const exportBtn = document.getElementById("exportBtn");
+    const tabMaintenance = document.getElementById("tabMaintenance");
+    const tabFuel = document.getElementById("tabFuel");
+    const maintenanceView = document.getElementById("maintenanceView");
+    const fuelView = document.getElementById("fuelView");
+    const fuelTotalSpentEl = document.getElementById("fuelTotalSpent");
+    const fuelTotalLitresEl = document.getElementById("fuelTotalLitres");
+    const fuelAvgMpgEl = document.getElementById("fuelAvgMpg");
+    const fuelAvgPriceEl = document.getElementById("fuelAvgPrice");
+    const fuelFormCard = document.getElementById("fuelFormCard");
+    const fuelFormTitle = document.getElementById("fuelFormTitle");
+    const fuelForm = document.getElementById("fuelForm");
+    const fuelDateInput = document.getElementById("fuelDate");
+    const fuelMileageInput = document.getElementById("fuelMileage");
+    const fuelLitresInput = document.getElementById("fuelLitres");
+    const fuelCostInput = document.getElementById("fuelCost");
+    const fuelFullTankInput = document.getElementById("fuelFullTank");
+    const fuelNotesInput = document.getElementById("fuelNotes");
+    const fuelErrorText = document.getElementById("fuelErrorText");
+    const fuelSubmitBtn = document.getElementById("fuelSubmitBtn");
+    const cancelFuelEditBtn = document.getElementById("cancelFuelEditBtn");
+    const fuelChart = document.getElementById("fuelChart");
+    const fuelChartCaption = document.getElementById("fuelChartCaption");
+    const fuelList = document.getElementById("fuelList");
+    const exportFuelBtn = document.getElementById("exportFuelBtn");
+    const backupJsonBtn = document.getElementById("backupJsonBtn");
+    const restoreJsonBtn = document.getElementById("restoreJsonBtn");
+    const restoreFileInput = document.getElementById("restoreFileInput");
+    const chartPills = Array.from(document.querySelectorAll(".chart-pill"));
+    const spendModeToggle = document.getElementById("spendModeToggle");
+    const spendModeBtns = Array.from(document.querySelectorAll(".sub-toggle-btn"));
+    const toast = document.getElementById("toast");
+
+    fuelDateInput.value = new Date().toISOString().split("T")[0];
+
+    // Pre-fill the date picker with today's date
+    serviceDateInput.value = new Date().toISOString().split("T")[0];
+
+    // 3. Helper: show a brief confirmation message at the bottom of the screen
+    let toastTimer = null;
+    function showToast(message) {
+      toast.textContent = message;
+      toast.classList.add("show");
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.remove("show");
+      }, 2200);
+    }
+
+    // Helper: format YYYY-MM-DD cleanly (e.g. 15 Oct 2026)
+    function formatDate(dateStr) {
+      if (!dateStr) return "No date";
+      const [year, month, day] = dateStr.split("-").map(Number);
+      const d = new Date(year, month - 1, day);
+      return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+    }
+
+    // Helper: format a number as GBP currency
+    function formatCurrency(amount) {
+      return `£${Number(amount).toLocaleString("en-GB", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+      })}`;
+    }
+
+    // Helper: figure out how many days until a due date
+    function getDueStatus(dateStr) {
+      if (!dateStr) return null;
+      const [year, month, day] = dateStr.split("-").map(Number);
+      const due = new Date(year, month - 1, day);
+      const now = new Date();
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const diffDays = Math.round((due - today) / (1000 * 60 * 60 * 24));
+      if (diffDays < 0) {
+        return { label: `Overdue by ${Math.abs(diffDays)}d`, level: "overdue" };
+      }
+      if (diffDays === 0) {
+        return { label: "Due today", level: "soon" };
+      }
+      if (diffDays <= 30) {
+        return { label: `Due in ${diffDays}d`, level: "soon" };
+      }
+      return { label: `Due ${formatDate(dateStr)}`, level: "ok" };
+    }
+
+    // 4. Render function: draws the summary, list of logs, and counter badge
+    function renderCarSwitcher() {
+      const active = getActiveCar();
+      headerTitle.textContent = active.name;
+      headerSubtitle.textContent = active.plate ? `Reg: ${active.plate}` : "Keep track of services & checks";
+
+      carSelect.innerHTML = "";
+      appState.cars.forEach((car) => {
+        const opt = document.createElement("option");
+        opt.value = String(car.id);
+        opt.textContent = car.plate ? `${car.name} (${car.plate})` : car.name;
+        if (car.id === active.id) opt.selected = true;
+        carSelect.appendChild(opt);
+      });
+
+      removeCarBtn.style.display = appState.cars.length > 1 ? "inline-block" : "none";
+    }
+
+    function renderLogs() {
+      renderCarSwitcher();
+      if (activeTab === "fuel") {
+        countBadge.textContent = fuelLogs.length === 1 ? "1 fill-up" : `${fuelLogs.length} fill-ups`;
+      } else {
+        countBadge.textContent = logs.length === 1 ? "1 log" : `${logs.length} logs`;
+      }
+
+      const total = logs.reduce((sum, log) => {
+        const val = parseFloat(log.cost);
+        return sum + (Number.isFinite(val) ? val : 0);
+      }, 0);
+      totalSpentEl.textContent = formatCurrency(total);
+
+      const upcomingDates = logs
+        .map((log) => log.nextDue)
+        .filter(Boolean)
+        .sort();
+      nextDueTextEl.textContent = upcomingDates.length > 0 ? formatDate(upcomingDates[0]) : "None set";
+
+      logList.innerHTML = "";
+
+      const selectedFilter = filterTypeInput.value;
+      const visibleLogs = selectedFilter === "ALL"
+        ? logs
+        : logs.filter((log) => log.type === selectedFilter);
+
+      if (visibleLogs.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "empty-state";
+        empty.textContent = logs.length === 0
+          ? "No maintenance logs yet. Add your first one above!"
+          : `No logs matching "${selectedFilter}" yet.`;
+        logList.appendChild(empty);
+        return;
+      }
+
+      visibleLogs.forEach((log) => {
+        const item = document.createElement("div");
+        item.className = "log-item";
+
+        const info = document.createElement("div");
+        info.className = "log-info";
+
+        const title = document.createElement("h3");
+        title.textContent = log.type;
+
+        const meta = document.createElement("div");
+        meta.className = "log-meta";
+        const formattedMileage = log.mileage
+          ? ` • ${Number(log.mileage).toLocaleString("en-GB")} mi`
+          : "";
+        const parsedCost = parseFloat(log.cost);
+        const formattedCost = Number.isFinite(parsedCost) && parsedCost > 0
+          ? ` • ${formatCurrency(parsedCost)}`
+          : "";
+        meta.textContent = `${formatDate(log.date)}${formattedMileage}${formattedCost}`;
+
+        info.appendChild(title);
+        info.appendChild(meta);
+
+        const dueStatus = getDueStatus(log.nextDue);
+        if (dueStatus) {
+          const pill = document.createElement("span");
+          pill.className = "due-pill" + (dueStatus.level === "ok" ? "" : ` ${dueStatus.level}`);
+          pill.textContent = dueStatus.label;
+          info.appendChild(pill);
+        }
+
+        if (log.notes) {
+          const noteEl = document.createElement("p");
+          noteEl.className = "log-notes";
+          noteEl.textContent = log.notes;
+          info.appendChild(noteEl);
+        }
+
+        const actions = document.createElement("div");
+        actions.className = "log-actions";
+
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "edit-btn";
+        editBtn.textContent = "Edit";
+        editBtn.addEventListener("click", () => startEdit(log.id));
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "delete-btn";
+        delBtn.textContent = "Delete";
+        delBtn.addEventListener("click", () => deleteLog(log.id));
+
+        actions.appendChild(editBtn);
+        actions.appendChild(delBtn);
+
+        item.appendChild(info);
+        item.appendChild(actions);
+        logList.appendChild(item);
+      });
+    }
+
+    // 5. Actions: add, edit, or delete a log
+    function resetFormMode() {
+      editingId = null;
+      formTitle.textContent = "Add a Service";
+      submitBtn.textContent = "+ Add Maintenance Log";
+      cancelEditBtn.classList.remove("visible");
+      errorText.classList.remove("visible");
+      serviceTypeInput.value = "Oil Change";
+      serviceDateInput.value = new Date().toISOString().split("T")[0];
+      mileageInput.value = "";
+      costInput.value = "";
+      nextDueInput.value = "";
+      notesInput.value = "";
+    }
+
+    function startEdit(id) {
+      const target = logs.find((log) => log.id === id);
+      if (!target) return;
+
+      editingId = id;
+      formTitle.textContent = "Edit Service";
+      submitBtn.textContent = "Save Changes";
+      cancelEditBtn.classList.add("visible");
+
+      serviceTypeInput.value = target.type || "Other";
+      serviceDateInput.value = target.date || "";
+      mileageInput.value = target.mileage || "";
+      costInput.value = target.cost || "";
+      nextDueInput.value = target.nextDue || "";
+      notesInput.value = target.notes || "";
+
+      formCard.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    function deleteLog(id) {
+      logs = logs.filter((log) => log.id !== id);
+      if (editingId === id) {
+        resetFormMode();
+      }
+      saveLogs();
+      renderLogs();
+      showToast("Log removed & saved");
+    }
+
+    cancelEditBtn.addEventListener("click", () => {
+      resetFormMode();
+      showToast("Edit cancelled");
+    });
+
+    form.addEventListener("submit", (event) => {
+      event.preventDefault(); // stop the page from reloading
+
+      const dateVal = serviceDateInput.value.trim();
+      if (!dateVal) {
+        errorText.classList.add("visible");
+        return;
+      }
+      errorText.classList.remove("visible");
+
+      const entryData = {
+        type: serviceTypeInput.value,
+        date: dateVal,
+        mileage: mileageInput.value.trim(),
+        cost: costInput.value.trim(),
+        nextDue: nextDueInput.value.trim(),
+        notes: notesInput.value.trim()
+      };
+
+      if (editingId !== null) {
+        logs = logs.map((log) => (log.id === editingId ? { ...log, ...entryData } : log));
+        resetFormMode();
+        saveLogs();
+        renderLogs();
+        showToast("Service updated!");
+      } else {
+        logs.unshift({ id: nextId++, ...entryData });
+        mileageInput.value = "";
+        costInput.value = "";
+        nextDueInput.value = "";
+        notesInput.value = "";
+        saveLogs();
+        renderLogs();
+        showToast("Service saved!");
+      }
+    });
+
+    // Helper: safely wrap a value for CSV so commas/quotes don't break columns
+    function escapeCsv(value) {
+      const str = String(value == null ? "" : value);
+      if (/[",\n]/.test(str)) {
+        return `"${str.replace(/"/g, '""')}"`;
+      }
+      return str;
+    }
+
+    function exportLogsToCSV() {
+      if (logs.length === 0) {
+        showToast("No logs to export yet");
+        return;
+      }
+
+      const headers = ["Date", "Service Type", "Mileage (mi)", "Cost (GBP)", "Next Due", "Notes"];
+      const rows = logs.map((log) => [
+        log.date,
+        log.type,
+        log.mileage,
+        log.cost,
+        log.nextDue,
+        log.notes
+      ].map(escapeCsv).join(","));
+
+      const csvContent = [headers.join(","), ...rows].join("\n");
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+
+      const link = document.createElement("a");
+      link.href = url;
+      const slug = getActiveCar().name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "car";
+      link.download = `${slug}-maintenance-history.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+
+      showToast("CSV exported!");
+    }
+
+    // Car switcher events
+    carSelect.addEventListener("change", () => {
+      appState.activeCarId = Number(carSelect.value);
+      logs = getActiveCar().logs;
+      fuelLogs = getActiveCar().fuelLogs;
+      resetFormMode();
+      resetFuelFormMode();
+      filterTypeInput.value = "ALL";
+      saveLogs();
+      renderAll();
+      showToast(`Switched to ${getActiveCar().name}`);
+    });
+
+    renameCarBtn.addEventListener("click", () => {
+      const isSameOpen = addCarPanel.classList.contains("visible") && carPanelMode === "rename";
+      if (isSameOpen) {
+        addCarPanel.classList.remove("visible");
+        return;
+      }
+      const active = getActiveCar();
+      carPanelMode = "rename";
+      carPanelTitle.textContent = "Rename Vehicle";
+      saveCarBtn.textContent = "Save Changes";
+      carNameInput.value = active.name;
+      carPlateInput.value = active.plate || "";
+      addCarPanel.classList.add("visible");
+      carNameInput.focus();
+      carNameInput.select();
+    });
+
+    toggleAddCarBtn.addEventListener("click", () => {
+      const isSameOpen = addCarPanel.classList.contains("visible") && carPanelMode === "add";
+      if (isSameOpen) {
+        addCarPanel.classList.remove("visible");
+        return;
+      }
+      carPanelMode = "add";
+      carPanelTitle.textContent = "Add a Vehicle";
+      saveCarBtn.textContent = "Save Car";
+      carNameInput.value = "";
+      carPlateInput.value = "";
+      addCarPanel.classList.add("visible");
+      carNameInput.focus();
+    });
+
+    cancelAddCarBtn.addEventListener("click", () => {
+      addCarPanel.classList.remove("visible");
+      carNameInput.value = "";
+      carPlateInput.value = "";
+    });
+
+    addCarForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const name = carNameInput.value.trim();
+      if (!name) {
+        showToast("Please enter a car name");
+        return;
+      }
+      const plate = carPlateInput.value.trim().toUpperCase();
+
+      if (carPanelMode === "rename") {
+        const active = getActiveCar();
+        active.name = name;
+        active.plate = plate;
+        carNameInput.value = "";
+        carPlateInput.value = "";
+        addCarPanel.classList.remove("visible");
+        saveLogs();
+        renderAll();
+        showToast(`Renamed to ${name}!`);
+        return;
+      }
+
+      const newCar = { id: nextCarId++, name, plate, logs: [], fuelLogs: [] };
+      appState.cars.push(newCar);
+      appState.activeCarId = newCar.id;
+      logs = newCar.logs;
+      fuelLogs = newCar.fuelLogs;
+
+      carNameInput.value = "";
+      carPlateInput.value = "";
+      addCarPanel.classList.remove("visible");
+      resetFormMode();
+      resetFuelFormMode();
+      filterTypeInput.value = "ALL";
+      saveLogs();
+      renderAll();
+      showToast(`Added ${name}!`);
+    });
+
+    removeCarBtn.addEventListener("click", () => {
+      if (appState.cars.length <= 1) return;
+      const removed = getActiveCar();
+      appState.cars = appState.cars.filter((c) => c.id !== removed.id);
+      appState.activeCarId = appState.cars[0].id;
+      logs = getActiveCar().logs;
+      fuelLogs = getActiveCar().fuelLogs;
+      resetFormMode();
+      resetFuelFormMode();
+      filterTypeInput.value = "ALL";
+      saveLogs();
+      renderAll();
+      showToast(`Removed ${removed.name}`);
+    });
+
+    // Re-render whenever the user changes the filter dropdown
+    filterTypeInput.addEventListener("change", renderLogs);
+    exportBtn.addEventListener("click", exportLogsToCSV);
+
+    // 6. Fuel tracking: MPG calculations (UK imperial gallon = 4.54609 L)
+    const LITRES_PER_IMP_GALLON = 4.54609;
+
+    function computeFuelStats() {
+      // Sort chronologically by date, then odometer reading
+      const sorted = fuelLogs
+        .slice()
+        .sort((a, b) => {
+          if (a.date !== b.date) return a.date.localeCompare(b.date);
+          return Number(a.mileage) - Number(b.mileage);
+        });
+
+      let lastFullMileage = null;
+      let pendingLitres = 0;
+      let pendingCost = 0;
+      let partialCount = 0;
+
+      const enriched = sorted.map((entry) => {
+        const litres = parseFloat(entry.litres) || 0;
+        const cost = parseFloat(entry.cost) || 0;
+        const mileage = parseFloat(entry.mileage) || 0;
+        const ppl = litres > 0 ? cost / litres : null;
+        const isFull = entry.fullTank !== false;
+
+        let distance = null;
+        let mpg = null;
+        let cpm = null; // fuel cost per mile in pence
+        let segLitres = null;
+        let combinedPartials = 0;
+
+        if (isFull) {
+          if (lastFullMileage !== null) {
+            const totalSegLitres = pendingLitres + litres;
+            const totalSegCost = pendingCost + cost;
+            const diff = mileage - lastFullMileage;
+            if (diff > 0 && totalSegLitres > 0) {
+              distance = diff;
+              segLitres = totalSegLitres;
+              mpg = diff / (totalSegLitres / LITRES_PER_IMP_GALLON);
+              if (totalSegCost > 0) {
+                cpm = (totalSegCost * 100) / diff;
+              }
+              combinedPartials = partialCount;
+            }
+          }
+          lastFullMileage = mileage;
+          pendingLitres = 0;
+          pendingCost = 0;
+          partialCount = 0;
+        } else if (lastFullMileage !== null) {
+          pendingLitres += litres;
+          pendingCost += cost;
+          partialCount += 1;
+        }
+
+        return { ...entry, litres, cost, mileage, ppl, fullTank: isFull, distance, mpg, cpm, segLitres, combinedPartials };
+      });
+
+      return enriched;
+    }
+
+    function parseDateMs(dateStr) {
+      if (!dateStr) return 0;
+      const [year, month, day] = dateStr.split("-").map(Number);
+      return new Date(year, month - 1, day).getTime();
+    }
+
+    function renderFuelChart(enriched) {
+      spendModeToggle.classList.toggle("visible", activeChartMetric === "cost");
+      let points = [];
+      let strokeColor = "#4ade80";
+      let unitLabel = "MPG";
+      let formatVal = (v) => v.toFixed(1);
+      let formatAxis = (v) => v.toFixed(0);
+
+      if (activeChartMetric === "mpg") {
+        points = enriched
+          .filter((e) => e.mpg !== null && Number.isFinite(e.mpg))
+          .map((e) => ({ dateMs: parseDateMs(e.date), label: formatDate(e.date).replace(/ \d{4}$/, ""), value: e.mpg }));
+        strokeColor = "#4ade80";
+        unitLabel = "MPG";
+        formatVal = (v) => v.toFixed(1);
+        formatAxis = (v) => v.toFixed(0);
+      } else if (activeChartMetric === "cpm") {
+        points = enriched
+          .filter((e) => e.cpm !== null && Number.isFinite(e.cpm))
+          .map((e) => ({ dateMs: parseDateMs(e.date), label: formatDate(e.date).replace(/ \d{4}$/, ""), value: e.cpm }));
+        strokeColor = "#a78bfa";
+        unitLabel = "p/mi";
+        formatVal = (v) => `${v.toFixed(1)}p`;
+        formatAxis = (v) => `${v.toFixed(0)}p`;
+      } else if (activeChartMetric === "miles") {
+        points = enriched
+          .filter((e) => Number.isFinite(e.mileage) && e.mileage > 0)
+          .map((e) => ({ dateMs: parseDateMs(e.date), label: formatDate(e.date).replace(/ \d{4}$/, ""), value: e.mileage }));
+        strokeColor = "#22d3ee";
+        unitLabel = "Mileage";
+        formatVal = (v) => v >= 1000 ? `${(v / 1000).toFixed(1)}k` : v.toFixed(0);
+        formatAxis = (v) => v >= 1000 ? `${(v / 1000).toFixed(1)}k` : v.toFixed(0);
+      } else if (activeChartMetric === "ppl") {
+        points = enriched
+          .filter((e) => e.ppl !== null && Number.isFinite(e.ppl))
+          .map((e) => ({ dateMs: parseDateMs(e.date), label: formatDate(e.date).replace(/ \d{4}$/, ""), value: e.ppl }));
+        strokeColor = "#60a5fa";
+        unitLabel = "£/L";
+        formatVal = (v) => `£${v.toFixed(2)}`;
+        formatAxis = (v) => `£${v.toFixed(2)}`;
+      } else {
+        let runningTotal = 0;
+        points = enriched
+          .filter((e) => e.cost > 0)
+          .map((e) => {
+            runningTotal += e.cost;
+            return {
+              dateMs: parseDateMs(e.date),
+              label: formatDate(e.date).replace(/ \d{4}$/, ""),
+              value: spendChartMode === "cumulative" ? runningTotal : e.cost
+            };
+          });
+        strokeColor = "#fbbf24";
+        unitLabel = spendChartMode === "cumulative" ? "Cumulative £" : "£";
+        formatVal = (v) => `£${v.toFixed(0)}`;
+        formatAxis = (v) => `£${v.toFixed(0)}`;
+      }
+
+      if (points.length < 2) {
+        fuelChart.innerHTML = "";
+        const empty = document.createElement("div");
+        empty.className = "chart-empty";
+        empty.textContent = (activeChartMetric === "mpg" || activeChartMetric === "cpm")
+          ? `Log at least 3 full tanks with increasing mileage (2+ trips) to plot ${unitLabel} over time.`
+          : "Log at least 2 fill-ups to plot this graph.";
+        fuelChart.appendChild(empty);
+        fuelChartCaption.textContent = "";
+        return;
+      }
+
+      const width = 420;
+      const height = 195;
+      const padLeft = 44;
+      const padRight = 24;
+      const padTop = 24;
+      const padBottom = 34;
+      const plotW = width - padLeft - padRight;
+      const plotH = height - padTop - padBottom;
+
+      const vals = points.map((p) => p.value);
+      const rawMin = Math.min(...vals);
+      const rawMax = Math.max(...vals);
+      const spread = rawMax - rawMin || rawMax * 0.2 || 1;
+      const minVal = Math.max(0, rawMin - spread * 0.2);
+      const maxVal = rawMax + spread * 0.2;
+
+      // True timeline scaling on the x-axis using actual timestamps
+      const minTime = Math.min(...points.map((p) => p.dateMs));
+      const maxTime = Math.max(...points.map((p) => p.dateMs));
+      const timeSpan = maxTime - minTime;
+
+      const getX = (point, idx) => {
+        if (timeSpan <= 0) {
+          return padLeft + (idx / (points.length - 1)) * plotW;
+        }
+        return padLeft + ((point.dateMs - minTime) / timeSpan) * plotW;
+      };
+      const getY = (v) => padTop + (1 - (v - minVal) / (maxVal - minVal || 1)) * plotH;
+
+      const coords = points.map((p, i) => ({
+        x: getX(p, i),
+        y: getY(p.value),
+        value: p.value,
+        label: p.label
+      }));
+
+      const linePath = coords
+        .map((c, i) => `${i === 0 ? "M" : "L"}${c.x.toFixed(1)},${c.y.toFixed(1)}`)
+        .join(" ");
+
+      const areaPath = `${linePath} L${coords[coords.length - 1].x.toFixed(1)},${(padTop + plotH).toFixed(1)} L${coords[0].x.toFixed(1)},${(padTop + plotH).toFixed(1)} Z`;
+
+      const midVal = (minVal + maxVal) / 2;
+      const gridValues = [minVal, midVal, maxVal];
+      const gridLines = gridValues
+        .map((gv) => {
+          const y = getY(gv).toFixed(1);
+          return `<line x1="${padLeft}" y1="${y}" x2="${width - padRight}" y2="${y}" stroke="#334155" stroke-dasharray="3,3" />
+                  <text x="${padLeft - 6}" y="${Number(y) + 4}" text-anchor="end" font-size="10" fill="#94a3b8">${formatAxis(gv)}</text>`;
+        })
+        .join("");
+
+      // Hide overlapping x-axis date labels when fill-ups occur very close together
+      let lastLabelX = -999;
+      const dots = coords
+        .map((c, i) => {
+          const isLast = i === coords.length - 1;
+          const showDate = (c.x - lastLabelX >= 48) || isLast;
+          if (showDate) lastLabelX = c.x;
+          return `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4.5" fill="#1e293b" stroke="${strokeColor}" stroke-width="2.5" />
+                  <text x="${c.x.toFixed(1)}" y="${(c.y - 9).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="600" fill="#f1f5f9">${formatVal(c.value)}</text>
+                  ${showDate ? `<text x="${c.x.toFixed(1)}" y="${height - 10}" text-anchor="middle" font-size="9.5" fill="#94a3b8">${c.label}</text>` : ""}`;
+        })
+        .join("");
+
+      const xAxisBase = `<line x1="${padLeft}" y1="${(padTop + plotH).toFixed(1)}" x2="${width - padRight}" y2="${(padTop + plotH).toFixed(1)}" stroke="#475569" stroke-width="1" />`;
+
+      fuelChart.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${unitLabel} timeline graph">
+        ${gridLines}
+        ${xAxisBase}
+        <path d="${areaPath}" fill="${strokeColor}" fill-opacity="0.16" />
+        <path d="${linePath}" fill="none" stroke="${strokeColor}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />
+        ${dots}
+      </svg>`;
+
+      const milesSpan = activeChartMetric === "miles" && points.length >= 2
+        ? points[points.length - 1].value - points[0].value
+        : 0;
+      fuelChartCaption.textContent = activeChartMetric === "mpg"
+        ? "UK MPG (1 imp gal = 4.546 L) plotted on a true date timeline."
+        : activeChartMetric === "cpm"
+          ? "Fuel cost per mile (pence/mi) plotted on a true date timeline."
+          : activeChartMetric === "miles"
+            ? `Odometer mileage at refuelling (+${milesSpan.toLocaleString("en-GB")} mi across this period).`
+            : activeChartMetric === "ppl"
+              ? "Price paid per litre plotted on a true date timeline."
+              : spendChartMode === "cumulative"
+                ? "Cumulative fuel spend (£) over time on a true date timeline."
+                : "Total spend (£) per fill-up plotted on a true date timeline.";
+    }
+
+    function renderFuel() {
+      const enriched = computeFuelStats();
+
+      const totalSpend = enriched.reduce((sum, e) => sum + e.cost, 0);
+      const totalLitres = enriched.reduce((sum, e) => sum + e.litres, 0);
+      const mpgEntries = enriched.filter((e) => e.mpg !== null && Number.isFinite(e.mpg));
+      const totalDist = mpgEntries.reduce((sum, e) => sum + e.distance, 0);
+      const mpgLitres = mpgEntries.reduce((sum, e) => sum + (e.segLitres !== null ? e.segLitres : e.litres), 0);
+      const avgMpg = mpgLitres > 0 ? totalDist / (mpgLitres / LITRES_PER_IMP_GALLON) : null;
+      const avgPrice = totalLitres > 0 ? totalSpend / totalLitres : null;
+
+      fuelTotalSpentEl.textContent = formatCurrency(totalSpend);
+      fuelTotalLitresEl.textContent = `${totalLitres.toFixed(1)} L`;
+      fuelAvgMpgEl.textContent = avgMpg !== null ? `${avgMpg.toFixed(1)} MPG` : "— MPG";
+      fuelAvgPriceEl.textContent = avgPrice !== null ? `£${avgPrice.toFixed(2)}/L` : "— / L";
+
+      renderFuelChart(enriched);
+
+      fuelList.innerHTML = "";
+      if (enriched.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "empty-state";
+        empty.textContent = "No fill-ups logged yet. Add your first trip above!";
+        fuelList.appendChild(empty);
+        return;
+      }
+
+      // Show newest fill-ups first in the history list
+      enriched.slice().reverse().forEach((entry) => {
+        const item = document.createElement("div");
+        item.className = "log-item";
+
+        const info = document.createElement("div");
+        info.className = "log-info";
+
+        const title = document.createElement("h3");
+        title.textContent = `${formatCurrency(entry.cost)} • ${entry.litres.toFixed(2)} L`;
+
+        const meta = document.createElement("div");
+        meta.className = "log-meta";
+        const pplText = entry.ppl !== null ? ` • £${entry.ppl.toFixed(2)}/L` : "";
+        meta.textContent = `${formatDate(entry.date)} • ${entry.mileage.toLocaleString("en-GB")} mi${pplText}`;
+
+        info.appendChild(title);
+        info.appendChild(meta);
+
+        if (entry.mpg !== null && Number.isFinite(entry.mpg)) {
+          const pill = document.createElement("span");
+          pill.className = "mpg-pill";
+          const cpmText = entry.cpm !== null ? ` • ${entry.cpm.toFixed(1)}p/mi` : "";
+          const partialNote = entry.combinedPartials > 0
+            ? `, incl. ${entry.combinedPartials} partial${entry.combinedPartials === 1 ? "" : "s"}`
+            : "";
+          pill.textContent = `${entry.mpg.toFixed(1)} MPG${cpmText} (+${entry.distance.toLocaleString("en-GB")} mi${partialNote})`;
+          info.appendChild(pill);
+        } else if (!entry.fullTank) {
+          const pill = document.createElement("span");
+          pill.className = "partial-pill";
+          pill.textContent = "Partial fill (rolls into next full tank)";
+          info.appendChild(pill);
+        }
+
+        if (entry.notes) {
+          const noteEl = document.createElement("p");
+          noteEl.className = "log-notes";
+          noteEl.textContent = entry.notes;
+          info.appendChild(noteEl);
+        }
+
+        const actions = document.createElement("div");
+        actions.className = "log-actions";
+
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "edit-btn";
+        editBtn.textContent = "Edit";
+        editBtn.addEventListener("click", () => startFuelEdit(entry.id));
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "delete-btn";
+        delBtn.textContent = "Delete";
+        delBtn.addEventListener("click", () => deleteFuelLog(entry.id));
+
+        actions.appendChild(editBtn);
+        actions.appendChild(delBtn);
+
+        item.appendChild(info);
+        item.appendChild(actions);
+        fuelList.appendChild(item);
+      });
+    }
+
+    function resetFuelFormMode() {
+      editingFuelId = null;
+      fuelFormTitle.textContent = "Log a Fill-Up";
+      fuelSubmitBtn.textContent = "+ Add Fill-Up";
+      cancelFuelEditBtn.classList.remove("visible");
+      fuelErrorText.classList.remove("visible");
+      fuelDateInput.value = new Date().toISOString().split("T")[0];
+      fuelMileageInput.value = "";
+      fuelLitresInput.value = "";
+      fuelCostInput.value = "";
+      fuelFullTankInput.checked = true;
+      fuelNotesInput.value = "";
+    }
+
+    function startFuelEdit(id) {
+      const target = fuelLogs.find((f) => f.id === id);
+      if (!target) return;
+      editingFuelId = id;
+      fuelFormTitle.textContent = "Edit Fill-Up";
+      fuelSubmitBtn.textContent = "Save Changes";
+      cancelFuelEditBtn.classList.add("visible");
+      fuelDateInput.value = target.date || "";
+      fuelMileageInput.value = target.mileage || "";
+      fuelLitresInput.value = target.litres || "";
+      fuelCostInput.value = target.cost || "";
+      fuelFullTankInput.checked = target.fullTank !== false;
+      fuelNotesInput.value = target.notes || "";
+      fuelFormCard.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    function deleteFuelLog(id) {
+      fuelLogs = fuelLogs.filter((f) => f.id !== id);
+      if (editingFuelId === id) {
+        resetFuelFormMode();
+      }
+      saveLogs();
+      renderAll();
+      showToast("Fill-up removed");
+    }
+
+    function exportFuelToCSV() {
+      const enriched = computeFuelStats();
+      if (enriched.length === 0) {
+        showToast("No fill-ups to export yet");
+        return;
+      }
+      const headers = ["Date", "Mileage (mi)", "Litres (L)", "Total Spend (GBP)", "Price per Litre (GBP)", "Full Tank", "Distance (mi)", "MPG", "Notes"];
+      const rows = enriched.map((e) => [
+        e.date,
+        e.mileage,
+        e.litres.toFixed(2),
+        e.cost.toFixed(2),
+        e.ppl !== null ? e.ppl.toFixed(3) : "",
+        e.fullTank ? "Yes" : "No",
+        e.distance !== null ? e.distance : "",
+        e.mpg !== null ? e.mpg.toFixed(1) : "",
+        e.notes
+      ].map(escapeCsv).join(","));
+
+      const csvContent = [headers.join(","), ...rows].join("\n");
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const slug = getActiveCar().name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "car";
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${slug}-fuel-history.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      showToast("Fuel CSV exported!");
+    }
+
+    function switchTab(tab) {
+      activeTab = tab;
+      const isFuel = tab === "fuel";
+      tabMaintenance.classList.toggle("active", !isFuel);
+      tabFuel.classList.toggle("active", isFuel);
+      tabMaintenance.setAttribute("aria-selected", String(!isFuel));
+      tabFuel.setAttribute("aria-selected", String(isFuel));
+      maintenanceView.classList.toggle("active", !isFuel);
+      fuelView.classList.toggle("active", isFuel);
+      renderAll();
+    }
+
+    function renderAll() {
+      renderLogs();
+      renderFuel();
+    }
+
+    tabMaintenance.addEventListener("click", () => switchTab("maintenance"));
+    tabFuel.addEventListener("click", () => switchTab("fuel"));
+
+    cancelFuelEditBtn.addEventListener("click", () => {
+      resetFuelFormMode();
+      showToast("Edit cancelled");
+    });
+
+    fuelForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const dateVal = fuelDateInput.value.trim();
+      const mileageVal = parseFloat(fuelMileageInput.value);
+      const litresVal = parseFloat(fuelLitresInput.value);
+      const costVal = parseFloat(fuelCostInput.value);
+
+      if (!dateVal || !Number.isFinite(mileageVal) || mileageVal < 0 || !Number.isFinite(litresVal) || litresVal <= 0 || !Number.isFinite(costVal) || costVal < 0) {
+        fuelErrorText.classList.add("visible");
+        return;
+      }
+      fuelErrorText.classList.remove("visible");
+
+      const entryData = {
+        date: dateVal,
+        mileage: String(mileageVal),
+        litres: litresVal.toFixed(2),
+        cost: costVal.toFixed(2),
+        fullTank: fuelFullTankInput.checked,
+        notes: fuelNotesInput.value.trim()
+      };
+
+      if (editingFuelId !== null) {
+        fuelLogs = fuelLogs.map((f) => (f.id === editingFuelId ? { ...f, ...entryData } : f));
+        resetFuelFormMode();
+        saveLogs();
+        renderAll();
+        showToast("Fill-up updated!");
+      } else {
+        fuelLogs.push({ id: nextFuelId++, ...entryData });
+        fuelMileageInput.value = "";
+        fuelLitresInput.value = "";
+        fuelCostInput.value = "";
+        fuelFullTankInput.checked = true;
+        fuelNotesInput.value = "";
+        saveLogs();
+        renderAll();
+        showToast("Fill-up saved!");
+      }
+    });
+
+    chartPills.forEach((pill) => {
+      pill.addEventListener("click", () => {
+        activeChartMetric = pill.dataset.metric;
+        chartPills.forEach((p) => p.classList.toggle("active", p === pill));
+        renderFuel();
+      });
+    });
+
+    spendModeBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        spendChartMode = btn.dataset.spendMode;
+        spendModeBtns.forEach((b) => b.classList.toggle("active", b === btn));
+        renderFuel();
+      });
+    });
+
+    function downloadFullBackup() {
+      const car = getActiveCar();
+      car.logs = logs;
+      car.fuelLogs = fuelLogs;
+
+      const today = new Date().toISOString().split("T")[0];
+      const payload = {
+        app: "Car Maintenance Tracker",
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        data: appState
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `car-tracker-backup-${today}.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      showToast("Full backup downloaded!");
+    }
+
+    function handleRestoreFile(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(String(reader.result));
+          const candidate = parsed && parsed.data ? parsed.data : parsed;
+          if (!candidate || !Array.isArray(candidate.cars) || candidate.cars.length === 0) {
+            showToast("That file doesn't look like a valid backup");
+            return;
+          }
+
+          candidate.cars.forEach((c) => {
+            if (!Array.isArray(c.logs)) c.logs = [];
+            if (!Array.isArray(c.fuelLogs)) c.fuelLogs = [];
+          });
+
+          appState = candidate;
+          const active = getActiveCar();
+          appState.activeCarId = active.id;
+          logs = active.logs;
+          fuelLogs = active.fuelLogs;
+
+          nextId = appState.cars
+            .flatMap((c) => c.logs)
+            .reduce((max, log) => Math.max(max, Number(log.id) || 0), 0) + 1;
+          nextFuelId = appState.cars
+            .flatMap((c) => c.fuelLogs)
+            .reduce((max, f) => Math.max(max, Number(f.id) || 0), 0) + 1;
+          nextCarId = appState.cars.reduce((max, c) => Math.max(max, Number(c.id) || 0), 0) + 1;
+
+          resetFormMode();
+          resetFuelFormMode();
+          filterTypeInput.value = "ALL";
+          saveLogs();
+          renderAll();
+          showToast("Backup restored!");
+        } catch (err) {
+          console.warn("Restore failed:", err);
+          showToast("Could not read that backup file");
+        } finally {
+          restoreFileInput.value = "";
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    exportFuelBtn.addEventListener("click", exportFuelToCSV);
+    backupJsonBtn.addEventListener("click", downloadFullBackup);
+    restoreJsonBtn.addEventListener("click", () => restoreFileInput.click());
+    restoreFileInput.addEventListener("change", handleRestoreFile);
+
+    // Draw the initial views when the page first opens
+    renderAll();
+  </script>
+</body>
+</html>
